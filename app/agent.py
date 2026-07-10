@@ -224,8 +224,11 @@ def _prewarm_magpie_tts() -> None:
     call per pod — so without this, every call's greeting pays the cold start.
     Running it at import moves the wait to pod boot, before uvicorn binds
     :8008, where the readiness probe absorbs it (same trick as _SHARED_VAD
-    above). Best-effort: a failure only means the first call pays the cold
-    start — or fails loudly itself if the key is actually bad.
+    above). Best-effort: a failure or timeout only means the first call pays
+    the cold start — or fails loudly itself if the key is actually bad. The
+    call is deadline-bounded because a stalled NVCF stream would otherwise
+    hang boot forever (gRPC unary calls have no default deadline), turning a
+    warm-up nicety into a pod that never passes readiness.
     """
     api_key = os.environ.get("NVIDIA_API_KEY")
     if not api_key:
@@ -247,7 +250,8 @@ def _prewarm_magpie_tts() -> None:
             voice_name=MAGPIE_VOICE,
             language_code="en-US",
             sample_rate_hz=VERIS_SAMPLE_RATE_HZ,
-        )
+            future=True,
+        ).result(timeout=60)
         logger.info(f"Magpie TTS prewarm done in {time.monotonic() - started:.1f}s")
     except Exception as exc:
         logger.warning(
@@ -448,10 +452,11 @@ def _build_pipeline_task(transport: BaseTransport) -> PipelineTask:
                 # safety net) — the same pure silence-timer endpointing as
                 # riley-pipecat and riley-livekit. Nemotron ASR has no measured
                 # TTFS in pipecat (it publishes the conservative 1.0 s default),
-                # so a turn can stretch to ~1.2 s when a final transcript is
-                # late; Riva-side endpointing finalizes after ~320 ms of
-                # silence, so finals normally land inside the 0.6 s window and
-                # the safety net short-circuits.
+                # so the safety net is max(0, 1.0 − 0.2) = 0.8 s from VAD stop
+                # and a turn can stretch to ~1.0 s after speech end when a
+                # final transcript is late; Riva-side endpointing finalizes
+                # after ~320 ms of silence, so finals normally land inside the
+                # 0.6 s window and the safety net short-circuits.
                 stop=[SpeechTimeoutUserTurnStopStrategy(user_speech_timeout=0.6)],
             ),
         ),

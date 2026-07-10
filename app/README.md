@@ -85,8 +85,9 @@ LiveKit-style `ToolError` channel, so the error is the tool result.
 - **Magpie TTS is pre-warmed once at import.** The first request on a fresh
   channel to NVCF can take 10-20 s; `_prewarm_magpie_tts` runs one throwaway
   synthesis at boot so the readiness probe absorbs the wait, not the first
-  call's greeting. Best-effort — a failed prewarm only shifts the cold start
-  back onto the first call.
+  call's greeting. Best-effort and deadline-bounded (60 s) — a failed or
+  timed-out prewarm only shifts the cold start back onto the first call,
+  and a stalled NVCF stream can't hang boot.
 - **User turns start on VAD and FINAL transcripts only.** Pipecat's default also
   lets interim transcripts start a turn; each turn-start broadcasts an
   interruption that cancels the in-flight reply, and interim churn stalled
@@ -96,9 +97,11 @@ LiveKit-style `ToolError` channel, so the error is the tool result.
 - **Endpointing is pure silence, ~0.8 s effective.** 0.2 s Silero `stop_secs` +
   0.6 s `user_speech_timeout` — the same silence-timer endpointing as
   riley-pipecat and riley-livekit, no learned endpointer. Nemotron ASR has no
-  measured TTFS in pipecat (conservative 1.0 s default), so a turn can stretch
-  to ~1.2 s when a final transcript is late; Riva finalizes after ~320 ms of
-  silence, so finals normally arrive in time and the safety net short-circuits.
+  measured TTFS in pipecat (conservative 1.0 s default), so the STT safety net
+  is max(0, 1.0 − 0.2) = 0.8 s from VAD stop and a turn can stretch to ~1.0 s
+  after speech end when a final transcript is late; Riva finalizes after
+  ~320 ms of silence, so finals normally arrive in time and the safety net
+  short-circuits.
 - **Tool handlers are `async` but `BCSAPI` is `sync`.** psycopg2 is synchronous;
   tool calls are infrequent enough that briefly blocking the loop on a quick
   query is fine. Don't make `db.py` async without a reason.
