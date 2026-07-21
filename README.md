@@ -16,7 +16,7 @@ One process runs inside the container: uvicorn serving `app/web.py`, which expos
 
 ```
 transport.input() → Nemotron ASR → user_aggregator → Nemotron 3 Nano → Magpie TTS
-→ trailing-silence → transport.output() → assistant_aggregator
+→ transport.output() → assistant_aggregator
 ```
 
 Riley greets first, then handles the call with the five card-ops tools (`display_user_info`, `display_card_info_by_last4`, `change_card_status`, `request_card_replacement`, `update_card_replacement_status`), all backed by Postgres through the `BCSAPI` facade.
@@ -39,10 +39,6 @@ flowchart LR
     caller <-->|"PCM16 WS"| web <--> pipeline
     llm -.->|"tool calls"| pg
 ```
-
-## The trailing-silence tail (why it exists)
-
-Pipecat's `FastAPIWebsocketTransport` just stops sending bytes when the bot finishes a turn — it does not honor `audio_out_auto_silence` the way the WebRTC transports do. The Veris `voice_ws` actor's VAD treats "no data" as ambiguous and only fires end-of-speech after ~1500 ms of *actual silence frames*, so without them every conversation deadlocks until the sim timeout. `TrailingSilenceProcessor` (`app/processors.py`) pumps a 1700 ms PCM16 silence tail after each `TTSStoppedFrame`.
 
 ## NVIDIA-cloud specifics worth knowing
 
@@ -128,8 +124,6 @@ Binary WebSocket frames carrying raw PCM16 audio:
 | Channels      | mono                                  |
 | Frame size    | passthrough in both directions        |
 | End of call   | either side closes the WS             |
-
-Between turns the pipeline emits a 1700 ms silence tail (see above) so the caller's VAD commits each of Riley's turns.
 
 ## Environment
 

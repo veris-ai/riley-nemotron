@@ -6,7 +6,7 @@ NVIDIA's cloud API (one ``NVIDIA_API_KEY``, no GPU). Riley handles Acme Bank
 card-replacement and status-update calls with five Postgres-backed tools:
 
     transport.input() -> stt -> user_aggregator -> llm -> tts
-    -> trailing-silence -> transport.output() -> assistant_aggregator
+    -> transport.output() -> assistant_aggregator
 
 The transport is Veris's ``voice_ws`` channel: ``run_voice_ws_bot(websocket)``
 wraps a FastAPI ``WebSocket`` (accepted by ``app/web.py:/voice``) in a
@@ -52,7 +52,6 @@ from pipecat.transports.websocket.fastapi import (
 )
 
 from .db import BCSAPI, CardReplacementStatus, CardStatus
-from .processors import TrailingSilenceProcessor
 from .reporting import report_tool_call
 from .serializers import (
     VERIS_NUM_CHANNELS,
@@ -469,13 +468,6 @@ def _build_pipeline_task(transport: BaseTransport) -> PipelineTask:
             user_aggregator,
             llm,
             tts,
-            # Load-bearing for Veris's voice_ws actor: FastAPIWebsocketTransport
-            # stops sending bytes when the bot is done, and the actor's VAD only
-            # fires end-of-speech after real silence frames. See app/processors.py.
-            TrailingSilenceProcessor(
-                sample_rate=VERIS_SAMPLE_RATE_HZ,
-                num_channels=VERIS_NUM_CHANNELS,
-            ),
             transport.output(),
             assistant_aggregator,
         ]
