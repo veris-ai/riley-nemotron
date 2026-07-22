@@ -12,7 +12,6 @@ live in the [top-level README](../README.md); this doc is about the code.
 | `web.py` | A FastAPI app exposing `WS /voice` (and `/health`) on `:8008`. Hands each accepted WebSocket to `run_voice_ws_bot`. No agent logic — pure transport. |
 | `reporting.py` | Veris integration shim. `report_tool_call` fire-and-forgets each tool call to the sandbox engine so it lands in the graded trace; a no-op outside a simulation. |
 | `serializers.py` | `RawPCM16Serializer` — the trivial bytes ↔ frame mapping for the raw PCM16/24 kHz `voice_ws` wire protocol. |
-| `processors.py` | `TrailingSilenceProcessor` — pumps a 1700 ms PCM silence tail after each `TTSStoppedFrame` so the actor's VAD fires end-of-speech. |
 | `text_filter.py` | `NemotronSpeechTextFilter` (from NVIDIA's blueprint) — strips `*`, `{`, `}`, `<tag>` from TTS input; Magpie's preprocessor reserves them. |
 | `db.py` | The card-ops schema (pydantic models + enums), a psycopg2 `Database` wrapper, and `BCSAPI`, the validated facade the tools go through. See also [`db/README.md`](../db/README.md) for the data itself. |
 
@@ -46,8 +45,7 @@ flowchart LR
    prompt) decides what to say and which tool to call, Magpie speaks the reply.
 3. A tool call lands on a handler → `BCSAPI` (validation) → `Database` (SQL) →
    Postgres, and the result goes back to the LLM via `result_callback`.
-4. The reply audio flows out through `TrailingSilenceProcessor`, which appends
-   1700 ms of PCM16 zeros after the TTS stops so the caller's VAD commits the turn.
+4. The reply audio flows out through `transport.output()` to the caller.
 
 ## The five tools
 
@@ -75,9 +73,6 @@ LiveKit-style `ToolError` channel, so the error is the tool result.
   graded trace — on error paths too. It no-ops when `SIMULATION_ID` is unset,
   and runs the blocking POST in a worker thread so it never stalls the realtime
   loop.
-- **The trailing-silence tail is load-bearing.** `FastAPIWebsocketTransport`
-  ignores `audio_out_auto_silence`; without the 1700 ms tail the Veris actor's
-  VAD never fires end-of-speech and every call deadlocks at the sim timeout.
 - **Silero VAD is built once at import.** Building it per-connection cold-loads
   the ONNX session (~4 s warm, 25 s+ under cluster load), which loses to the
   actor's 10 s connect timeout. Only the lightweight per-call turn-strategy
